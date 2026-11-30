@@ -20,7 +20,7 @@ pub const DEFAULT_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
 
 pub(crate) const CLOUDFLARE_CHALLENGE_MESSAGE: &str =
-    "Blocked by a Cloudflare security challenge (HTTP 403). Your current network or proxy node may be restricted; try switching networks or nodes and retry.";
+    "Blocked by a Cloudflare security challenge (HTTP 403). Please try again, or switch networks/proxy nodes if this persists.";
 
 pub(crate) fn is_cloudflare_challenge(status: StatusCode, headers: &HeaderMap) -> bool {
     status == StatusCode::FORBIDDEN

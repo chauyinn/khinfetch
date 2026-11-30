@@ -226,7 +226,7 @@ export const strings = {
       album_no_tracks: "专辑没有可下载曲目",
       select_at_least_one_track: "请至少选择一首曲目",
       selected_tracks_invalid: "选中的曲目不存在或已经失效",
-      cloudflare_challenge: "触发了 Cloudflare 安全验证（HTTP 403），当前网络或代理节点可能受限，请尝试切换网络/节点后重试",
+      cloudflare_challenge: "触发了 Cloudflare 安全验证（HTTP 403），请稍后重试；若持续出现，请尝试切换网络或代理节点",
       rate_limited: "站点请求过于频繁，请稍后重试",
       rate_limited_retry_after: (seconds: string) => `站点限流，请在 ${seconds} 秒后重试`,
       site_http_status: (status: string) => `站点返回 HTTP ${status}`,

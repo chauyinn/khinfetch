@@ -231,7 +231,7 @@ export const strings = {
       album_no_tracks: "This album has no downloadable tracks",
       select_at_least_one_track: "Please select at least one track",
       selected_tracks_invalid: "One or more selected tracks do not exist or are no longer available",
-      cloudflare_challenge: "Blocked by a Cloudflare security challenge (HTTP 403). Your current network or proxy node may be restricted; try switching networks or nodes and retry.",
+      cloudflare_challenge: "Blocked by a Cloudflare security challenge (HTTP 403). Please try again, or switch networks/proxy nodes if this persists.",
       rate_limited: "Too many requests to the site. Please try again later",
       rate_limited_retry_after: (seconds: string) => `Rate limited by the site. Please retry in ${seconds}s`,
       site_http_status: (status: string) => `Site returned HTTP ${status}`,
