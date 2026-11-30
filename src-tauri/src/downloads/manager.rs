@@ -142,11 +142,10 @@ impl DownloadManager {
             .storage
             .get_job(job_id)
             .await?
-            .ok_or_else(|| storage_error("下载任务不存在").with_key("job_not_found"))?;
+            .ok_or_else(|| storage_error("Download job not found").with_key("job_not_found"))?;
         if job.state != JobState::Queued {
-            return Err(
-                invalid_state("只有排队中的任务可以启动").with_key("job_only_queued_can_start")
-            );
+            return Err(invalid_state("Only queued jobs can be started")
+                .with_key("job_only_queued_can_start"));
         }
 
         let (completion_tx, completion) = watch::channel(false);
@@ -204,13 +203,15 @@ impl DownloadManager {
             .storage
             .get_job(job_id)
             .await?
-            .ok_or_else(|| storage_error("下载任务不存在").with_key("job_not_found"))?;
+            .ok_or_else(|| storage_error("Download job not found").with_key("job_not_found"))?;
         if !matches!(
             job.state,
             JobState::Paused | JobState::Interrupted | JobState::Failed
         ) {
-            return Err(invalid_state("只有暂停、中断或失败的任务可以恢复")
-                .with_key("job_only_paused_can_resume"));
+            return Err(
+                invalid_state("Only paused, interrupted, or failed jobs can be resumed")
+                    .with_key("job_only_paused_can_resume"),
+            );
         }
         let mut tracks = self.inner.storage.list_track_jobs(job_id).await?;
         for track in &mut tracks {
@@ -241,9 +242,8 @@ impl DownloadManager {
     pub async fn remove(&self, job_id: &str) -> AppResult<()> {
         let _mutation_guard = self.inner.mutation_lock.lock().await;
         if self.inner.active.lock().await.contains_key(job_id) {
-            return Err(
-                invalid_state("请先暂停或取消正在运行的任务").with_key("job_stop_before_remove")
-            );
+            return Err(invalid_state("Pause or cancel the active job first")
+                .with_key("job_stop_before_remove"));
         }
         let tracks = self.inner.storage.list_track_jobs(job_id).await?;
         let artworks = self.inner.storage.list_artwork_jobs(job_id).await?;
@@ -266,15 +266,16 @@ impl DownloadManager {
             .storage
             .get_job(job_id)
             .await?
-            .ok_or_else(|| storage_error("下载任务不存在").with_key("job_not_found"))?;
+            .ok_or_else(|| storage_error("Download job not found").with_key("job_not_found"))?;
         let target_state = match reason {
             StopReason::Pause => JobState::Paused,
             StopReason::Cancel => JobState::Canceled,
-            StopReason::None => return Err(AppError::internal("无效停止原因")),
+            StopReason::None => return Err(AppError::internal("Invalid stop reason")),
         };
         if !can_transition(job.state, target_state) {
             return Err(
-                invalid_state("当前任务状态不支持此操作").with_key("job_invalid_state_action")
+                invalid_state("This action is not supported in the current job state")
+                    .with_key("job_invalid_state_action"),
             );
         }
 
@@ -292,25 +293,26 @@ impl DownloadManager {
                         Ordering::SeqCst,
                     );
                 }
-                StopReason::None => return Err(AppError::internal("无效停止原因")),
+                StopReason::None => return Err(AppError::internal("Invalid stop reason")),
             }
             control.cancellation.cancel();
             let mut completion = control.completion.clone();
             if !*completion.borrow() {
-                completion
-                    .changed()
-                    .await
-                    .map_err(|_| AppError::internal("下载任务停止前后台执行器意外退出"))?;
+                completion.changed().await.map_err(|_| {
+                    AppError::internal(
+                        "Background worker exited unexpectedly before stopping the job",
+                    )
+                })?;
             }
-            let stopped = self
-                .inner
-                .storage
-                .get_job(job_id)
-                .await?
-                .ok_or_else(|| storage_error("下载任务不存在").with_key("job_not_found"))?;
+            let stopped =
+                self.inner.storage.get_job(job_id).await?.ok_or_else(|| {
+                    storage_error("Download job not found").with_key("job_not_found")
+                })?;
             if stopped.state != target_state {
-                return Err(invalid_state("下载任务未能完成请求的状态变更")
-                    .with_key("job_state_transition_incomplete"));
+                return Err(
+                    invalid_state("The job did not complete the requested state change")
+                        .with_key("job_state_transition_incomplete"),
+                );
             }
             return Ok(stopped);
         }
@@ -320,10 +322,11 @@ impl DownloadManager {
             .storage
             .get_job(job_id)
             .await?
-            .ok_or_else(|| storage_error("下载任务不存在").with_key("job_not_found"))?;
+            .ok_or_else(|| storage_error("Download job not found").with_key("job_not_found"))?;
         if !can_transition(current.state, target_state) {
             return Err(
-                invalid_state("当前任务状态不支持此操作").with_key("job_invalid_state_action")
+                invalid_state("This action is not supported in the current job state")
+                    .with_key("job_invalid_state_action"),
             );
         }
         self.persist_stop(app, job_id, reason, target_state).await
@@ -732,15 +735,15 @@ impl DownloadManager {
         skip_verified_files: bool,
         cancellation: &CancellationToken,
     ) -> AppResult<()> {
-        let artwork_url =
-            Url::parse(&artwork.source_url).map_err(|_| AppError::invalid_url("原图链接无效"))?;
+        let artwork_url = Url::parse(&artwork.source_url)
+            .map_err(|_| AppError::invalid_url("Invalid artwork URL"))?;
         artwork.state = JobState::Resolving;
         artwork.error = None;
         self.inner.storage.save_artwork_job(&artwork).await?;
         let job = self
             .inner
             .storage
-            .refresh_job_runtime_state(&artwork.job_id, Some("专辑原图"))
+            .refresh_job_runtime_state(&artwork.job_id, Some("Album artwork"))
             .await?;
         emit_job(app, &job);
 
@@ -758,7 +761,7 @@ impl DownloadManager {
                 let job = self
                     .inner
                     .storage
-                    .refresh_job_runtime_state(&artwork.job_id, Some("专辑原图"))
+                    .refresh_job_runtime_state(&artwork.job_id, Some("Album artwork"))
                     .await?;
                 emit_job(app, &job);
                 tokio::select! {
@@ -812,7 +815,7 @@ impl DownloadManager {
         let job = self
             .inner
             .storage
-            .refresh_job_runtime_state(&artwork.job_id, Some("专辑原图"))
+            .refresh_job_runtime_state(&artwork.job_id, Some("Album artwork"))
             .await?;
         emit_job(app, &job);
 
@@ -959,7 +962,7 @@ fn requested_track_path(track: &TrackJobRecord, media_url: &Url) -> AppResult<Pa
         .ok_or_else(|| {
             AppError::new(
                 ErrorCode::UnsupportedFormat,
-                "媒体链接缺少文件扩展名",
+                "Media URL is missing a file extension",
                 false,
             )
         })?;
@@ -1055,7 +1058,7 @@ async fn prepare_paths(
                 let filename = requested
                     .file_name()
                     .and_then(|value| value.to_str())
-                    .ok_or_else(|| AppError::internal("无法生成临时文件名"))?;
+                    .ok_or_else(|| AppError::internal("Failed to generate temporary filename"))?;
                 return Ok((
                     requested.to_owned(),
                     requested.with_file_name(format!("{filename}.part")),
@@ -1108,7 +1111,9 @@ async fn prepare_artwork_paths(
                 let filename = requested
                     .file_name()
                     .and_then(|value| value.to_str())
-                    .ok_or_else(|| AppError::internal("无法生成原图临时文件名"))?;
+                    .ok_or_else(|| {
+                        AppError::internal("Failed to generate temporary artwork filename")
+                    })?;
                 let part = requested.with_file_name(format!("{filename}.part"));
                 return Ok((requested.to_owned(), part, true));
             }
@@ -1201,7 +1206,7 @@ fn stop_state(reason: StopReason) -> AppResult<JobState> {
     match reason {
         StopReason::Pause => Ok(JobState::Paused),
         StopReason::Cancel => Ok(JobState::Canceled),
-        StopReason::None => Err(AppError::internal("无效停止原因")),
+        StopReason::None => Err(AppError::internal("Invalid stop reason")),
     }
 }
 
@@ -1228,7 +1233,7 @@ fn invalid_state(message: impl Into<String>) -> AppError {
 }
 
 fn canceled_error() -> AppError {
-    AppError::new(ErrorCode::Canceled, "下载已取消", false).with_key("download_canceled")
+    AppError::new(ErrorCode::Canceled, "Download canceled", false).with_key("download_canceled")
 }
 
 fn storage_error(message: impl Into<String>) -> AppError {
@@ -1242,7 +1247,7 @@ fn file_error(error: std::io::Error) -> AppError {
         _ => ErrorCode::Internal,
     };
     let detail = error.to_string();
-    AppError::new(code, format!("文件操作失败: {detail}"), false)
+    AppError::new(code, format!("File operation failed: {detail}"), false)
         .with_key("file_operation_failed")
         .with_param("detail", detail)
 }
@@ -1256,7 +1261,10 @@ struct ConcurrencyLimiter {
 impl ConcurrencyLimiter {
     fn new(limit: u8) -> AppResult<Self> {
         if !(1..=MAX_CONCURRENCY).contains(&limit) {
-            return Err(AppError::invalid_url("并发数必须在 1 到 8 之间"));
+            return Err(
+                AppError::invalid_url("Concurrent downloads must be between 1 and 8")
+                    .with_key("concurrency_out_of_range"),
+            );
         }
         let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENCY as usize));
         let mut held = Vec::new();
@@ -1265,7 +1273,7 @@ impl ConcurrencyLimiter {
                 semaphore
                     .clone()
                     .try_acquire_owned()
-                    .map_err(|_| AppError::internal("无法初始化并发限制器"))?,
+                    .map_err(|_| AppError::internal("Failed to initialize concurrency limiter"))?,
             );
         }
         let (desired, receiver) = watch::channel(limit);
@@ -1276,18 +1284,21 @@ impl ConcurrencyLimiter {
 
     fn set_limit(&self, limit: u8) -> AppResult<()> {
         if !(1..=MAX_CONCURRENCY).contains(&limit) {
-            return Err(AppError::invalid_url("并发数必须在 1 到 8 之间"));
+            return Err(
+                AppError::invalid_url("Concurrent downloads must be between 1 and 8")
+                    .with_key("concurrency_out_of_range"),
+            );
         }
         self.desired
             .send(limit)
-            .map_err(|_| AppError::internal("并发限制器已停止"))
+            .map_err(|_| AppError::internal("Concurrency limiter has stopped"))
     }
 
     async fn acquire(&self, cancellation: &CancellationToken) -> AppResult<OwnedSemaphorePermit> {
         tokio::select! {
-            _ = cancellation.cancelled() => Err(AppError::new(ErrorCode::Canceled, "下载已取消", false)),
+            _ = cancellation.cancelled() => Err(canceled_error()),
             permit = self.semaphore.clone().acquire_owned() => {
-                permit.map_err(|_| AppError::internal("并发限制器已关闭"))
+                permit.map_err(|_| AppError::internal("Concurrency limiter is closed"))
             }
         }
     }

@@ -70,7 +70,7 @@ pub async fn search_albums(
     let query_length = query.chars().count();
     if !(1..=120).contains(&query_length) {
         return Err(
-            AppError::invalid_url("搜索内容长度必须在 1 到 120 个字符之间")
+            AppError::invalid_url("Search query must be between 1 and 120 characters")
                 .with_key("search_query_length"),
         );
     }
@@ -151,7 +151,8 @@ pub async fn enqueue_urls(
 ) -> AppResult<BatchEnqueueResult> {
     if request.source_urls.is_empty() || request.source_urls.len() > 100 {
         return Err(
-            AppError::invalid_url("每批必须包含 1 到 100 个链接").with_key("batch_url_count")
+            AppError::invalid_url("Each batch must contain between 1 and 100 links")
+                .with_key("batch_url_count"),
         );
     }
     let mut accepted = Vec::new();
@@ -229,7 +230,7 @@ pub async fn choose_download_directory(
         let detail = error.to_string();
         AppError::new(
             crate::domain::ErrorCode::PermissionDenied,
-            format!("无法读取所选目录: {detail}"),
+            format!("Could not read selected folder: {detail}"),
             false,
         )
         .with_key("choose_dir_read_failed")
@@ -255,7 +256,7 @@ pub async fn open_download_directory(app: AppHandle, state: State<'_, AppState>)
             let detail = error.to_string();
             AppError::new(
                 crate::domain::ErrorCode::PermissionDenied,
-                format!("无法打开下载目录: {detail}"),
+                format!("Could not open download folder: {detail}"),
                 false,
             )
             .with_key("open_download_dir_failed")
@@ -274,13 +275,17 @@ pub async fn open_job_directory(
         .job_output_directory(&job_id)
         .await?
         .ok_or_else(|| {
-            AppError::new(ErrorCode::PermissionDenied, "未找到该任务的下载目录", false)
-                .with_key("job_directory_not_found")
+            AppError::new(
+                ErrorCode::PermissionDenied,
+                "Download folder for this job was not found",
+                false,
+            )
+            .with_key("job_directory_not_found")
         })?;
     if !Path::new(&directory).is_dir() {
         return Err(AppError::new(
             ErrorCode::PermissionDenied,
-            "文件所在目录不存在或已被移动",
+            "The folder for these files does not exist or has been moved",
             false,
         )
         .with_key("job_directory_missing"));
@@ -291,7 +296,7 @@ pub async fn open_job_directory(
             let detail = error.to_string();
             AppError::new(
                 ErrorCode::PermissionDenied,
-                format!("无法打开下载目录: {detail}"),
+                format!("Could not open download folder: {detail}"),
                 false,
             )
             .with_key("open_download_dir_failed")
@@ -301,16 +306,17 @@ pub async fn open_job_directory(
 
 #[tauri::command]
 pub async fn open_log_directory(app: AppHandle) -> AppResult<()> {
-    let data_dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| AppError::internal(format!("无法定位应用数据目录: {error}")))?;
+    let data_dir = app.path().app_data_dir().map_err(|error| {
+        AppError::internal(format!(
+            "Failed to locate application data directory: {error}"
+        ))
+    })?;
     let log_dir = data_dir.join("logs");
     std::fs::create_dir_all(&log_dir).map_err(|error| {
         let detail = error.to_string();
         AppError::new(
             crate::domain::ErrorCode::PermissionDenied,
-            format!("无法创建日志目录: {detail}"),
+            format!("Could not create logs folder: {detail}"),
             false,
         )
         .with_key("create_log_dir_failed")
@@ -322,7 +328,7 @@ pub async fn open_log_directory(app: AppHandle) -> AppResult<()> {
             let detail = error.to_string();
             AppError::new(
                 crate::domain::ErrorCode::PermissionDenied,
-                format!("无法打开日志目录: {detail}"),
+                format!("Could not open logs folder: {detail}"),
                 false,
             )
             .with_key("open_log_dir_failed")
@@ -337,7 +343,7 @@ pub fn open_external_url(app: AppHandle, url: String) -> AppResult<()> {
         let detail = error.to_string();
         AppError::new(
             ErrorCode::PermissionDenied,
-            format!("无法打开外部链接: {detail}"),
+            format!("Could not open external link: {detail}"),
             false,
         )
         .with_key("open_external_url_failed")
@@ -358,7 +364,8 @@ fn validate_external_url(url: &str) -> AppResult<String> {
     validate_source_url(url)
         .map(|source| source.url.to_string())
         .map_err(|_| {
-            AppError::invalid_url("不允许打开此外部链接").with_key("external_url_not_allowed")
+            AppError::invalid_url("Opening this external link is not allowed")
+                .with_key("external_url_not_allowed")
         })
 }
 
@@ -420,7 +427,7 @@ fn normalize_directory(path: PathBuf) -> AppResult<PathBuf> {
     if path.as_os_str().is_empty() {
         return Err(AppError::new(
             crate::domain::ErrorCode::PermissionDenied,
-            "下载目录不能为空",
+            "Download folder cannot be empty",
             false,
         )
         .with_key("download_dir_empty"));
@@ -428,7 +435,7 @@ fn normalize_directory(path: PathBuf) -> AppResult<PathBuf> {
     if path.to_string_lossy().contains('\0') {
         return Err(AppError::new(
             crate::domain::ErrorCode::PermissionDenied,
-            "下载目录包含无效字符",
+            "Download folder contains invalid characters",
             false,
         )
         .with_key("download_dir_invalid_chars"));
@@ -536,7 +543,8 @@ async fn enqueue_one(
             "khinfetch:notice",
             BackendNotice {
                 code: "artwork_unavailable".to_owned(),
-                message: "专辑页面没有提供可下载原图".to_owned(),
+                message: "No downloadable original artwork is available on this album page"
+                    .to_owned(),
                 job_id: Some(job_id.clone()),
             },
         );
@@ -595,7 +603,7 @@ async fn effective_settings(app: &AppHandle, state: &AppState) -> AppResult<AppS
     let default_directory = normalize_directory(app.path().download_dir().map_err(|error| {
         AppError::new(
             ErrorCode::PermissionDenied,
-            format!("无法定位系统下载目录: {error}"),
+            format!("Failed to locate system Downloads directory: {error}"),
             false,
         )
     })?)?;
@@ -617,18 +625,19 @@ fn select_tracks(
 ) -> AppResult<Vec<crate::domain::TrackSummary>> {
     let Some(selected_track_ids) = selected_track_ids else {
         if details.tracks.is_empty() {
-            return Err(
-                AppError::new(ErrorCode::ParseChanged, "专辑没有可下载曲目", false)
-                    .with_key("album_no_tracks"),
-            );
+            return Err(AppError::new(
+                ErrorCode::ParseChanged,
+                "This album has no downloadable tracks",
+                false,
+            )
+            .with_key("album_no_tracks"));
         }
         return Ok(details.tracks.clone());
     };
     let requested = selected_track_ids.iter().collect::<HashSet<_>>();
     if requested.is_empty() {
-        return Err(
-            AppError::invalid_url("请至少选择一首曲目").with_key("select_at_least_one_track")
-        );
+        return Err(AppError::invalid_url("Please select at least one track")
+            .with_key("select_at_least_one_track"));
     }
     let tracks = details
         .tracks
@@ -637,9 +646,10 @@ fn select_tracks(
         .cloned()
         .collect::<Vec<_>>();
     if tracks.len() != requested.len() {
-        return Err(
-            AppError::invalid_url("选中的曲目不存在或已经失效").with_key("selected_tracks_invalid")
-        );
+        return Err(AppError::invalid_url(
+            "One or more selected tracks do not exist or are no longer available",
+        )
+        .with_key("selected_tracks_invalid"));
     }
     Ok(tracks)
 }
@@ -651,7 +661,7 @@ fn file_error(error: std::io::Error) -> AppError {
         _ => ErrorCode::Internal,
     };
     let detail = error.to_string();
-    AppError::new(code, format!("文件操作失败: {detail}"), false)
+    AppError::new(code, format!("File operation failed: {detail}"), false)
         .with_key("file_operation_failed")
         .with_param("detail", detail)
 }

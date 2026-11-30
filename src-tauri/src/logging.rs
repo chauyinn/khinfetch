@@ -71,7 +71,7 @@ impl Write for SizeRotatingFile {
 
         self.file
             .as_mut()
-            .ok_or_else(|| io::Error::other("日志文件未打开"))?
+            .ok_or_else(|| io::Error::other("Log file is not open"))?
             .write_all(buffer)?;
         self.bytes_written = self.bytes_written.saturating_add(buffer.len() as u64);
         Ok(buffer.len())
@@ -80,7 +80,7 @@ impl Write for SizeRotatingFile {
     fn flush(&mut self) -> io::Result<()> {
         self.file
             .as_mut()
-            .ok_or_else(|| io::Error::other("日志文件未打开"))?
+            .ok_or_else(|| io::Error::other("Log file is not open"))?
             .flush()
     }
 }
@@ -106,7 +106,7 @@ pub fn initialize(log_directory: &Path) -> io::Result<LoggingHandle> {
             .with(console_layer)
             .with(file_layer),
     )
-    .map_err(|error| io::Error::other(format!("无法初始化日志: {error}")))?;
+    .map_err(|error| io::Error::other(format!("Failed to initialize logging: {error}")))?;
 
     Ok(LoggingHandle { _guard: guard })
 }

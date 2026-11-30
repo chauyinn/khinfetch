@@ -14,7 +14,7 @@ pub struct SourceUrl {
 
 pub fn validate_source_url(input: &str) -> AppResult<SourceUrl> {
     let url = Url::parse(input.trim()).map_err(|_| {
-        AppError::invalid_url("请输入有效的 HTTPS 链接").with_key("invalid_https_url")
+        AppError::invalid_url("Please enter a valid HTTPS URL").with_key("invalid_https_url")
     })?;
     validate_source(&url)
 }
@@ -22,7 +22,7 @@ pub fn validate_source_url(input: &str) -> AppResult<SourceUrl> {
 pub fn validate_source(url: &Url) -> AppResult<SourceUrl> {
     if !validate_html_url(url) {
         return Err(AppError::invalid_url(
-            "只支持 downloads.khinsider.com 的 HTTPS 专辑或播放列表链接",
+            "Only HTTPS album or playlist links from downloads.khinsider.com are supported",
         )
         .with_key("unsupported_khinsider_url"));
     }
@@ -36,7 +36,7 @@ pub fn validate_source(url: &Url) -> AppResult<SourceUrl> {
         SourceKind::Playlist
     } else {
         return Err(
-            AppError::invalid_url("链接必须指向 Khinsider 专辑或播放列表")
+            AppError::invalid_url("URL must point to a Khinsider album or playlist")
                 .with_key("url_must_be_album_or_playlist"),
         );
     };

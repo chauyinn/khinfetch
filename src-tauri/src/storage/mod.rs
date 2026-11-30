@@ -72,14 +72,20 @@ impl Storage {
                 .create(true)
                 .truncate(false)
                 .open(Path::new(&lock_path))
-                .map_err(|error| storage_error(format!("无法打开数据库所有权锁: {error}")))?;
-            lock.try_lock()
-                .map_err(|error| storage_error(format!("无法独占打开应用数据库: {error}")))?;
+                .map_err(|error| {
+                    storage_error(format!("Failed to open database ownership lock: {error}"))
+                })?;
+            lock.try_lock().map_err(|error| {
+                storage_error(format!(
+                    "Failed to acquire exclusive database lock: {error}"
+                ))
+            })?;
             Some(Arc::new(lock))
         };
         let options = if in_memory {
-            SqliteConnectOptions::from_str("sqlite::memory:")
-                .map_err(|error| storage_error(format!("无法配置内存数据库: {error}")))?
+            SqliteConnectOptions::from_str("sqlite::memory:").map_err(|error| {
+                storage_error(format!("Failed to configure in-memory database: {error}"))
+            })?
         } else {
             SqliteConnectOptions::new()
                 .filename(path)
@@ -92,18 +98,19 @@ impl Storage {
             .max_connections(if in_memory { 1 } else { 5 })
             .connect_with(options)
             .await
-            .map_err(|error| storage_error(format!("无法打开数据库: {error}")))?;
+            .map_err(|error| storage_error(format!("Failed to open database: {error}")))?;
 
         MIGRATIONS
             .run(&pool)
             .await
-            .map_err(|error| storage_error(format!("数据库迁移失败: {error}")))?;
+            .map_err(|error| storage_error(format!("Database migration failed: {error}")))?;
 
         let recovery_timestamp = timestamp();
-        let mut recovery = pool
-            .begin()
-            .await
-            .map_err(|error| storage_error(format!("启动恢复事务失败: {error}")))?;
+        let mut recovery = pool.begin().await.map_err(|error| {
+            storage_error(format!(
+                "Failed to begin startup recovery transaction: {error}"
+            ))
+        })?;
         sqlx::query(
             "UPDATE album_jobs
              SET state = 'interrupted', current_track_title = NULL,
@@ -113,7 +120,7 @@ impl Storage {
         .bind(&recovery_timestamp)
         .execute(&mut *recovery)
         .await
-        .map_err(|error| storage_error(format!("恢复中断任务失败: {error}")))?;
+        .map_err(|error| storage_error(format!("Failed to recover interrupted jobs: {error}")))?;
         sqlx::query(
             "UPDATE track_jobs
              SET state = 'interrupted', updated_at = ?
@@ -122,7 +129,9 @@ impl Storage {
         .bind(&recovery_timestamp)
         .execute(&mut *recovery)
         .await
-        .map_err(|error| storage_error(format!("恢复中断曲目失败: {error}")))?;
+        .map_err(|error| {
+            storage_error(format!("Failed to recover interrupted track jobs: {error}"))
+        })?;
         sqlx::query(
             "UPDATE artwork_jobs
              SET state = 'interrupted', updated_at = ?
@@ -131,11 +140,16 @@ impl Storage {
         .bind(&recovery_timestamp)
         .execute(&mut *recovery)
         .await
-        .map_err(|error| storage_error(format!("恢复中断原图失败: {error}")))?;
-        recovery
-            .commit()
-            .await
-            .map_err(|error| storage_error(format!("提交启动恢复事务失败: {error}")))?;
+        .map_err(|error| {
+            storage_error(format!(
+                "Failed to recover interrupted artwork jobs: {error}"
+            ))
+        })?;
+        recovery.commit().await.map_err(|error| {
+            storage_error(format!(
+                "Failed to commit startup recovery transaction: {error}"
+            ))
+        })?;
 
         Ok(Self {
             pool,
@@ -159,7 +173,7 @@ impl Storage {
         )
         .fetch_all(&self.pool)
         .await
-        .map_err(|error| storage_error(format!("读取下载任务失败: {error}")))?;
+        .map_err(|error| storage_error(format!("Failed to list download jobs: {error}")))?;
 
         rows.into_iter().map(row_to_job).collect()
     }
@@ -176,7 +190,7 @@ impl Storage {
         .bind(job_id)
         .fetch_optional(&self.pool)
         .await
-        .map_err(|error| storage_error(format!("读取下载任务失败: {error}")))?;
+        .map_err(|error| storage_error(format!("Failed to list download jobs: {error}")))?;
         row.map(row_to_job).transpose()
     }
 
@@ -188,7 +202,7 @@ impl Storage {
         )
         .fetch_one(&self.pool)
         .await
-        .map_err(|error| storage_error(format!("读取设置失败: {error}")))?;
+        .map_err(|error| storage_error(format!("Failed to load settings: {error}")))?;
 
         row_to_settings(row)
     }
@@ -218,7 +232,7 @@ impl Storage {
         .bind(timestamp())
         .fetch_one(&self.pool)
         .await
-        .map_err(|error| storage_error(format!("保存设置失败: {error}")))?;
+        .map_err(|error| storage_error(format!("Failed to save settings: {error}")))?;
         row_to_settings(row)
     }
 
@@ -249,22 +263,25 @@ impl Storage {
         .bind(i64::from(job.completed_tracks))
         .bind(
             i64::try_from(job.bytes_received)
-                .map_err(|_| storage_error("字节数超出 SQLite 范围"))?,
+                .map_err(|_| storage_error("Byte count exceeds SQLite integer range"))?,
         )
         .bind(
             job.bytes_total
                 .map(i64::try_from)
                 .transpose()
-                .map_err(|_| storage_error("总字节数超出 SQLite 范围"))?,
+                .map_err(|_| storage_error("Total byte count exceeds SQLite integer range"))?,
         )
         .bind(&job.current_track_title)
         .bind(job.error.as_ref().map(json).transpose()?)
-        .bind(i64::try_from(job.sequence).map_err(|_| storage_error("序列号超出 SQLite 范围"))?)
+        .bind(
+            i64::try_from(job.sequence)
+                .map_err(|_| storage_error("Sequence number exceeds SQLite integer range"))?,
+        )
         .bind(&job.created_at)
         .bind(&job.updated_at)
         .execute(&self.pool)
         .await
-        .map_err(|error| storage_error(format!("写入下载任务失败: {error}")))?;
+        .map_err(|error| storage_error(format!("Failed to insert download job: {error}")))?;
         Ok(())
     }
 
@@ -275,11 +292,9 @@ impl Storage {
         download_artwork: bool,
         artworks: &[ArtworkJobRecord],
     ) -> AppResult<()> {
-        let mut transaction = self
-            .pool
-            .begin()
-            .await
-            .map_err(|error| storage_error(format!("启动入队事务失败: {error}")))?;
+        let mut transaction = self.pool.begin().await.map_err(|error| {
+            storage_error(format!("Failed to begin enqueue transaction: {error}"))
+        })?;
         sqlx::query(
             "INSERT INTO album_jobs (
                 id, source_url, title, cover_url, year, platforms_json, album_type,
@@ -307,22 +322,25 @@ impl Storage {
         .bind(i64::from(job.completed_tracks))
         .bind(
             i64::try_from(job.bytes_received)
-                .map_err(|_| storage_error("字节数超出 SQLite 范围"))?,
+                .map_err(|_| storage_error("Byte count exceeds SQLite integer range"))?,
         )
         .bind(
             job.bytes_total
                 .map(i64::try_from)
                 .transpose()
-                .map_err(|_| storage_error("总字节数超出 SQLite 范围"))?,
+                .map_err(|_| storage_error("Total byte count exceeds SQLite integer range"))?,
         )
         .bind(&job.current_track_title)
         .bind(job.error.as_ref().map(json).transpose()?)
-        .bind(i64::try_from(job.sequence).map_err(|_| storage_error("序列号超出 SQLite 范围"))?)
+        .bind(
+            i64::try_from(job.sequence)
+                .map_err(|_| storage_error("Sequence number exceeds SQLite integer range"))?,
+        )
         .bind(&job.created_at)
         .bind(&job.updated_at)
         .execute(&mut *transaction)
         .await
-        .map_err(|error| storage_error(format!("写入下载任务失败: {error}")))?;
+        .map_err(|error| storage_error(format!("Failed to insert download job: {error}")))?;
 
         for track in tracks {
             sqlx::query(
@@ -347,14 +365,14 @@ impl Storage {
             .bind(&track.part_path)
             .bind(
                 i64::try_from(track.bytes_received)
-                    .map_err(|_| storage_error("字节数超出 SQLite 范围"))?,
+                    .map_err(|_| storage_error("Byte count exceeds SQLite integer range"))?,
             )
             .bind(
                 track
                     .bytes_total
                     .map(i64::try_from)
                     .transpose()
-                    .map_err(|_| storage_error("总字节数超出 SQLite 范围"))?,
+                    .map_err(|_| storage_error("Total byte count exceeds SQLite integer range"))?,
             )
             .bind(token(&track.state)?)
             .bind(track.error.as_ref().map(json).transpose()?)
@@ -363,7 +381,7 @@ impl Storage {
             .bind(&track.updated_at)
             .execute(&mut *transaction)
             .await
-            .map_err(|error| storage_error(format!("写入曲目任务失败: {error}")))?;
+            .map_err(|error| storage_error(format!("Failed to insert track job: {error}")))?;
         }
         for artwork in artworks {
             sqlx::query(
@@ -380,15 +398,18 @@ impl Storage {
             .bind(&artwork.target_path)
             .bind(&artwork.part_path)
             .bind(
-                i64::try_from(artwork.bytes_received)
-                    .map_err(|_| storage_error("原图字节数超出 SQLite 范围"))?,
+                i64::try_from(artwork.bytes_received).map_err(|_| {
+                    storage_error("Artwork byte count exceeds SQLite integer range")
+                })?,
             )
             .bind(
                 artwork
                     .bytes_total
                     .map(i64::try_from)
                     .transpose()
-                    .map_err(|_| storage_error("原图总字节数超出 SQLite 范围"))?,
+                    .map_err(|_| {
+                        storage_error("Artwork total byte count exceeds SQLite integer range")
+                    })?,
             )
             .bind(token(&artwork.state)?)
             .bind(artwork.error.as_ref().map(json).transpose()?)
@@ -397,12 +418,11 @@ impl Storage {
             .bind(&artwork.updated_at)
             .execute(&mut *transaction)
             .await
-            .map_err(|error| storage_error(format!("写入原图任务失败: {error}")))?;
+            .map_err(|error| storage_error(format!("Failed to insert artwork job: {error}")))?;
         }
-        transaction
-            .commit()
-            .await
-            .map_err(|error| storage_error(format!("提交入队事务失败: {error}")))
+        transaction.commit().await.map_err(|error| {
+            storage_error(format!("Failed to commit enqueue transaction: {error}"))
+        })
     }
 
     pub async fn set_job_state(
@@ -425,13 +445,13 @@ impl Storage {
         .bind(job_id)
         .execute(&self.pool)
         .await
-        .map_err(|error| storage_error(format!("更新任务状态失败: {error}")))?;
+        .map_err(|error| storage_error(format!("Failed to update job state: {error}")))?;
         if result.rows_affected() == 0 {
-            return Err(storage_error("下载任务不存在"));
+            return Err(storage_error("Download job not found").with_key("job_not_found"));
         }
         self.get_job(job_id)
             .await?
-            .ok_or_else(|| storage_error("下载任务不存在"))
+            .ok_or_else(|| storage_error("Download job not found").with_key("job_not_found"))
     }
 
     pub async fn refresh_job_progress(
@@ -449,7 +469,7 @@ impl Storage {
             .try_fold(0_u64, |total, track| {
                 total.checked_add(track.bytes_received)
             })
-            .ok_or_else(|| storage_error("任务字节计数溢出"))?;
+            .ok_or_else(|| storage_error("Job byte count overflow"))?;
         let bytes_total = match tracks
             .iter()
             .map(|track| track.bytes_total)
@@ -459,7 +479,7 @@ impl Storage {
                 values
                     .into_iter()
                     .try_fold(0_u64, |total, value| total.checked_add(value))
-                    .ok_or_else(|| storage_error("任务总字节数溢出"))?,
+                    .ok_or_else(|| storage_error("Job total byte count overflow"))?,
             ),
             None => None,
         };
@@ -470,22 +490,25 @@ impl Storage {
              WHERE id = ?",
         )
         .bind(i64::from(completed_tracks))
-        .bind(i64::try_from(bytes_received).map_err(|_| storage_error("字节数超出 SQLite 范围"))?)
+        .bind(
+            i64::try_from(bytes_received)
+                .map_err(|_| storage_error("Byte count exceeds SQLite integer range"))?,
+        )
         .bind(
             bytes_total
                 .map(i64::try_from)
                 .transpose()
-                .map_err(|_| storage_error("总字节数超出 SQLite 范围"))?,
+                .map_err(|_| storage_error("Total byte count exceeds SQLite integer range"))?,
         )
         .bind(current_track_title)
         .bind(timestamp())
         .bind(job_id)
         .execute(&self.pool)
         .await
-        .map_err(|error| storage_error(format!("更新任务进度失败: {error}")))?;
+        .map_err(|error| storage_error(format!("Failed to update job progress: {error}")))?;
         self.get_job(job_id)
             .await?
-            .ok_or_else(|| storage_error("下载任务不存在"))
+            .ok_or_else(|| storage_error("Download job not found").with_key("job_not_found"))
     }
 
     pub async fn refresh_job_runtime_state(
@@ -534,13 +557,13 @@ impl Storage {
         .bind(job_id)
         .execute(&self.pool)
         .await
-        .map_err(|error| storage_error(format!("更新任务运行状态失败: {error}")))?;
+        .map_err(|error| storage_error(format!("Failed to update job runtime state: {error}")))?;
         if result.rows_affected() == 0 {
-            return Err(storage_error("下载任务不存在"));
+            return Err(storage_error("Download job not found").with_key("job_not_found"));
         }
         self.get_job(job_id)
             .await?
-            .ok_or_else(|| storage_error("下载任务不存在"))
+            .ok_or_else(|| storage_error("Download job not found").with_key("job_not_found"))
     }
 
     pub async fn remove_job(&self, job_id: &str) -> AppResult<()> {
@@ -548,7 +571,7 @@ impl Storage {
             .bind(job_id)
             .execute(&self.pool)
             .await
-            .map_err(|error| storage_error(format!("移除下载任务失败: {error}")))?;
+            .map_err(|error| storage_error(format!("Failed to remove download job: {error}")))?;
         Ok(())
     }
 
@@ -575,13 +598,13 @@ impl Storage {
         .bind(&job.part_path)
         .bind(
             i64::try_from(job.bytes_received)
-                .map_err(|_| storage_error("字节数超出 SQLite 范围"))?,
+                .map_err(|_| storage_error("Byte count exceeds SQLite integer range"))?,
         )
         .bind(
             job.bytes_total
                 .map(i64::try_from)
                 .transpose()
-                .map_err(|_| storage_error("总字节数超出 SQLite 范围"))?,
+                .map_err(|_| storage_error("Total byte count exceeds SQLite integer range"))?,
         )
         .bind(token(&job.state)?)
         .bind(job.error.as_ref().map(json).transpose()?)
@@ -590,7 +613,7 @@ impl Storage {
         .bind(&job.updated_at)
         .execute(&self.pool)
         .await
-        .map_err(|error| storage_error(format!("写入曲目任务失败: {error}")))?;
+        .map_err(|error| storage_error(format!("Failed to insert track job: {error}")))?;
         Ok(())
     }
 
@@ -605,7 +628,7 @@ impl Storage {
         .bind(job_id)
         .fetch_all(&self.pool)
         .await
-        .map_err(|error| storage_error(format!("读取曲目任务失败: {error}")))?;
+        .map_err(|error| storage_error(format!("Failed to list track jobs: {error}")))?;
         rows.into_iter().map(row_to_track_job).collect()
     }
 
@@ -622,14 +645,14 @@ impl Storage {
         .bind(&track.part_path)
         .bind(
             i64::try_from(track.bytes_received)
-                .map_err(|_| storage_error("字节数超出 SQLite 范围"))?,
+                .map_err(|_| storage_error("Byte count exceeds SQLite integer range"))?,
         )
         .bind(
             track
                 .bytes_total
                 .map(i64::try_from)
                 .transpose()
-                .map_err(|_| storage_error("总字节数超出 SQLite 范围"))?,
+                .map_err(|_| storage_error("Total byte count exceeds SQLite integer range"))?,
         )
         .bind(token(&track.state)?)
         .bind(track.error.as_ref().map(json).transpose()?)
@@ -639,9 +662,9 @@ impl Storage {
         .bind(&track.job_id)
         .execute(&self.pool)
         .await
-        .map_err(|error| storage_error(format!("保存曲目任务失败: {error}")))?;
+        .map_err(|error| storage_error(format!("Failed to save track job: {error}")))?;
         if result.rows_affected() == 0 {
-            return Err(storage_error("曲目任务不存在"));
+            return Err(storage_error("Track job not found"));
         }
         Ok(())
     }
@@ -652,7 +675,9 @@ impl Storage {
                 .bind(job_id)
                 .fetch_optional(&self.pool)
                 .await
-                .map_err(|error| storage_error(format!("读取任务输出目录失败: {error}")))?
+                .map_err(|error| {
+                    storage_error(format!("Failed to read job output directory: {error}"))
+                })?
         {
             return Ok(Some(row_string(&row, "output_directory")?));
         }
@@ -662,7 +687,9 @@ impl Storage {
                 .bind(job_id)
                 .fetch_optional(&self.pool)
                 .await
-                .map_err(|error| storage_error(format!("读取任务输出目录失败: {error}")))?
+                .map_err(|error| {
+                    storage_error(format!("Failed to read job output directory: {error}"))
+                })?
         {
             return Ok(Some(row_string(&row, "output_directory")?));
         }
@@ -675,8 +702,10 @@ impl Storage {
             .bind(job_id)
             .fetch_optional(&self.pool)
             .await
-            .map_err(|error| storage_error(format!("读取原图下载设置失败: {error}")))?
-            .ok_or_else(|| storage_error("下载任务不存在"))?;
+            .map_err(|error| {
+                storage_error(format!("Failed to read artwork download setting: {error}"))
+            })?
+            .ok_or_else(|| storage_error("Download job not found").with_key("job_not_found"))?;
         Ok(row_i64(&row, "download_artwork")? != 0)
     }
 
@@ -690,7 +719,7 @@ impl Storage {
         .bind(job_id)
         .fetch_all(&self.pool)
         .await
-        .map_err(|error| storage_error(format!("读取原图任务失败: {error}")))?;
+        .map_err(|error| storage_error(format!("Failed to list artwork jobs: {error}")))?;
         rows.into_iter().map(row_to_artwork_job).collect()
     }
 
@@ -705,14 +734,16 @@ impl Storage {
         .bind(&artwork.part_path)
         .bind(
             i64::try_from(artwork.bytes_received)
-                .map_err(|_| storage_error("原图字节数超出 SQLite 范围"))?,
+                .map_err(|_| storage_error("Artwork byte count exceeds SQLite integer range"))?,
         )
         .bind(
             artwork
                 .bytes_total
                 .map(i64::try_from)
                 .transpose()
-                .map_err(|_| storage_error("原图总字节数超出 SQLite 范围"))?,
+                .map_err(|_| {
+                    storage_error("Artwork total byte count exceeds SQLite integer range")
+                })?,
         )
         .bind(token(&artwork.state)?)
         .bind(artwork.error.as_ref().map(json).transpose()?)
@@ -722,9 +753,9 @@ impl Storage {
         .bind(&artwork.job_id)
         .execute(&self.pool)
         .await
-        .map_err(|error| storage_error(format!("保存原图任务失败: {error}")))?;
+        .map_err(|error| storage_error(format!("Failed to save artwork job: {error}")))?;
         if result.rows_affected() == 0 {
-            return Err(storage_error("原图任务不存在"));
+            return Err(storage_error("Artwork job not found"));
         }
         Ok(())
     }
@@ -736,7 +767,7 @@ fn validate_settings_patch(patch: &AppSettingsPatch) -> AppResult<()> {
         if value.is_empty() || value.contains('\0') || !Path::new(value).is_absolute() {
             return Err(AppError::new(
                 ErrorCode::PermissionDenied,
-                "下载目录必须是有效的绝对路径",
+                "Download folder must be a valid absolute path",
                 false,
             )
             .with_key("download_dir_must_be_absolute"));
@@ -744,8 +775,10 @@ fn validate_settings_patch(patch: &AppSettingsPatch) -> AppResult<()> {
     }
     if let Some(value) = patch.concurrency {
         if !(1..=8).contains(&value) {
-            return Err(AppError::invalid_url("并发数必须在 1 到 8 之间")
-                .with_key("concurrency_out_of_range"));
+            return Err(
+                AppError::invalid_url("Concurrent downloads must be between 1 and 8")
+                    .with_key("concurrency_out_of_range"),
+            );
         }
     }
     Ok(())
@@ -753,10 +786,12 @@ fn validate_settings_patch(patch: &AppSettingsPatch) -> AppResult<()> {
 
 fn row_to_settings(row: sqlx::sqlite::SqliteRow) -> AppResult<AppSettings> {
     let concurrency = row_i64(&row, "concurrency")?;
-    let concurrency =
-        u8::try_from(concurrency).map_err(|_| storage_error("数据库中的并发数无效"))?;
+    let concurrency = u8::try_from(concurrency)
+        .map_err(|_| storage_error("Invalid concurrency value in database"))?;
     if !(1..=8).contains(&concurrency) {
-        return Err(storage_error("数据库中的并发数超出范围"));
+        return Err(storage_error(
+            "Concurrency value in database is out of range",
+        ));
     }
 
     Ok(AppSettings {
@@ -774,17 +809,17 @@ fn row_to_settings(row: sqlx::sqlite::SqliteRow) -> AppResult<AppSettings> {
 }
 
 fn row_to_job(row: sqlx::sqlite::SqliteRow) -> AppResult<AlbumJob> {
-    let bytes_received = u64_from_i64(row_i64(&row, "bytes_received")?, "已接收字节数")?;
+    let bytes_received = u64_from_i64(row_i64(&row, "bytes_received")?, "bytes_received")?;
     let bytes_total = row
         .try_get::<Option<i64>, _>("bytes_total")
         .map_err(sqlx_error_to_app)?
-        .map(|value| u64_from_i64(value, "总字节数"))
+        .map(|value| u64_from_i64(value, "bytes_total"))
         .transpose()?;
     let total_tracks = u32::try_from(row_i64(&row, "total_tracks")?)
-        .map_err(|_| storage_error("数据库中的曲目总数无效"))?;
+        .map_err(|_| storage_error("Invalid total_tracks value in database"))?;
     let completed_tracks = u32::try_from(row_i64(&row, "completed_tracks")?)
-        .map_err(|_| storage_error("数据库中的已完成曲目数无效"))?;
-    let sequence = u64_from_i64(row_i64(&row, "sequence")?, "任务序列号")?;
+        .map_err(|_| storage_error("Invalid completed_tracks value in database"))?;
+    let sequence = u64_from_i64(row_i64(&row, "sequence")?, "sequence")?;
     let error_json = row
         .try_get::<Option<String>, _>("error_json")
         .map_err(sqlx_error_to_app)?;
@@ -826,16 +861,18 @@ fn row_to_track_job(row: sqlx::sqlite::SqliteRow) -> AppResult<TrackJobRecord> {
     let duration_seconds = row
         .try_get::<Option<i64>, _>("duration_seconds")
         .map_err(sqlx_error_to_app)?
-        .map(|value| u32::try_from(value).map_err(|_| storage_error("数据库中的曲目时长无效")))
+        .map(|value| {
+            u32::try_from(value).map_err(|_| storage_error("Invalid duration_seconds in database"))
+        })
         .transpose()?;
-    let bytes_received = u64_from_i64(row_i64(&row, "bytes_received")?, "曲目已接收字节数")?;
+    let bytes_received = u64_from_i64(row_i64(&row, "bytes_received")?, "track bytes_received")?;
     let bytes_total = row
         .try_get::<Option<i64>, _>("bytes_total")
         .map_err(sqlx_error_to_app)?
-        .map(|value| u64_from_i64(value, "曲目总字节数"))
+        .map(|value| u64_from_i64(value, "track bytes_total"))
         .transpose()?;
     let retry_count = u32::try_from(row_i64(&row, "retry_count")?)
-        .map_err(|_| storage_error("数据库中的重试次数无效"))?;
+        .map_err(|_| storage_error("Invalid retry_count in database"))?;
     let error_json = row
         .try_get::<Option<String>, _>("error_json")
         .map_err(sqlx_error_to_app)?;
@@ -849,14 +886,16 @@ fn row_to_track_job(row: sqlx::sqlite::SqliteRow) -> AppResult<TrackJobRecord> {
                 .try_get::<Option<i64>, _>("disc_number")
                 .map_err(sqlx_error_to_app)?
                 .map(|value| {
-                    u32::try_from(value).map_err(|_| storage_error("数据库中的 CD 序号无效"))
+                    u32::try_from(value)
+                        .map_err(|_| storage_error("Invalid disc_number in database"))
                 })
                 .transpose()?,
             index: row
                 .try_get::<Option<i64>, _>("track_index")
                 .map_err(sqlx_error_to_app)?
                 .map(|value| {
-                    u32::try_from(value).map_err(|_| storage_error("数据库中的曲目序号无效"))
+                    u32::try_from(value)
+                        .map_err(|_| storage_error("Invalid track_index in database"))
                 })
                 .transpose()?,
             title: row_string(&row, "title")?,
@@ -885,14 +924,14 @@ fn row_to_track_job(row: sqlx::sqlite::SqliteRow) -> AppResult<TrackJobRecord> {
 }
 
 fn row_to_artwork_job(row: sqlx::sqlite::SqliteRow) -> AppResult<ArtworkJobRecord> {
-    let bytes_received = u64_from_i64(row_i64(&row, "bytes_received")?, "原图已接收字节数")?;
+    let bytes_received = u64_from_i64(row_i64(&row, "bytes_received")?, "artwork bytes_received")?;
     let bytes_total = row
         .try_get::<Option<i64>, _>("bytes_total")
         .map_err(sqlx_error_to_app)?
-        .map(|value| u64_from_i64(value, "原图总字节数"))
+        .map(|value| u64_from_i64(value, "artwork bytes_total"))
         .transpose()?;
     let retry_count = u32::try_from(row_i64(&row, "retry_count")?)
-        .map_err(|_| storage_error("数据库中的原图重试次数无效"))?;
+        .map_err(|_| storage_error("Invalid artwork retry_count in database"))?;
     let error_json = row
         .try_get::<Option<String>, _>("error_json")
         .map_err(sqlx_error_to_app)?;
@@ -942,11 +981,11 @@ fn token<T: Serialize>(value: &T) -> AppResult<String> {
     value
         .as_str()
         .map(ToOwned::to_owned)
-        .ok_or_else(|| storage_error("无法序列化枚举设置"))
+        .ok_or_else(|| storage_error("Failed to serialize enum setting"))
 }
 
 fn u64_from_i64(value: i64, name: &str) -> AppResult<u64> {
-    u64::try_from(value).map_err(|_| storage_error(format!("数据库中的{name}无效")))
+    u64::try_from(value).map_err(|_| storage_error(format!("Invalid {name} value in database")))
 }
 
 pub(crate) fn timestamp() -> String {
@@ -954,11 +993,11 @@ pub(crate) fn timestamp() -> String {
 }
 
 fn json_error(error: serde_json::Error) -> AppError {
-    storage_error(format!("数据库 JSON 数据无效: {error}"))
+    storage_error(format!("Invalid JSON data in database: {error}"))
 }
 
 fn sqlx_error_to_app(error: sqlx::Error) -> AppError {
-    storage_error(format!("数据库读取失败: {error}"))
+    storage_error(format!("Database query failed: {error}"))
 }
 
 fn storage_error(message: impl Into<String>) -> AppError {

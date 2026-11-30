@@ -20,7 +20,7 @@ pub const DEFAULT_USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
 
 pub(crate) const CLOUDFLARE_CHALLENGE_MESSAGE: &str =
-    "触发了 Cloudflare 安全验证（HTTP 403），当前网络或代理节点可能受限，请尝试切换网络/节点后重试";
+    "Blocked by a Cloudflare security challenge (HTTP 403). Your current network or proxy node may be restricted; try switching networks or nodes and retry.";
 
 pub(crate) fn is_cloudflare_challenge(status: StatusCode, headers: &HeaderMap) -> bool {
     status == StatusCode::FORBIDDEN
@@ -53,7 +53,9 @@ impl KhinsiderClient {
                 }
             }))
             .build()
-            .map_err(|error| AppError::internal(format!("无法初始化 HTTP 客户端: {error}")))?;
+            .map_err(|error| {
+                AppError::internal(format!("Failed to initialize HTTP client: {error}"))
+            })?;
         let base_url =
             Url::parse(BASE_URL).map_err(|error| AppError::internal(error.to_string()))?;
         Ok(Self { client, base_url })
@@ -90,7 +92,8 @@ impl KhinsiderClient {
     async fn fetch_html(&self, url: Url) -> AppResult<(Url, String)> {
         if !validate_html_url(&url) {
             return Err(
-                AppError::invalid_url("请求地址不属于 Khinsider").with_key("url_not_khinsider")
+                AppError::invalid_url("Request URL does not belong to Khinsider")
+                    .with_key("url_not_khinsider"),
             );
         }
 
@@ -118,7 +121,7 @@ impl KhinsiderClient {
                 Err(error) if attempt < 3 && (error.is_timeout() || error.is_connect()) => {
                     let detail = error.to_string();
                     last_error = Some(
-                        AppError::network(format!("网络请求失败: {detail}"), true)
+                        AppError::network(format!("Network request failed: {detail}"), true)
                             .with_key("network_request_failed")
                             .with_param("detail", detail),
                     );
@@ -127,9 +130,12 @@ impl KhinsiderClient {
                 }
                 Err(error) => {
                     let detail = error.to_string();
-                    return Err(AppError::network(format!("网络请求失败: {detail}"), true)
-                        .with_key("network_request_failed")
-                        .with_param("detail", detail));
+                    return Err(AppError::network(
+                        format!("Network request failed: {detail}"),
+                        true,
+                    )
+                    .with_key("network_request_failed")
+                    .with_param("detail", detail));
                 }
             };
 
@@ -145,13 +151,14 @@ impl KhinsiderClient {
                     tokio::time::sleep(Duration::from_secs(delay.min(30))).await;
                     continue;
                 }
-                return Err(
-                    AppError::rate_limited("站点请求过于频繁，请稍后重试").with_key("rate_limited")
-                );
+                return Err(AppError::rate_limited(
+                    "Too many requests to the site. Please try again later",
+                )
+                .with_key("rate_limited"));
             }
             if status.is_server_error() && attempt < 3 {
                 last_error = Some(
-                    AppError::network(format!("站点返回 HTTP {status}"), true)
+                    AppError::network(format!("Site returned HTTP {status}"), true)
                         .with_key("site_http_status")
                         .with_param("status", status.to_string()),
                 );
@@ -165,7 +172,7 @@ impl KhinsiderClient {
                 }
                 let retryable = status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT;
                 return Err(
-                    AppError::network(format!("站点返回 HTTP {status}"), retryable)
+                    AppError::network(format!("Site returned HTTP {status}"), retryable)
                         .with_key("site_http_status")
                         .with_param("status", status.to_string()),
                 );
@@ -174,28 +181,30 @@ impl KhinsiderClient {
                 .content_length()
                 .is_some_and(|length| length > MAX_HTML_BYTES)
             {
-                return Err(
-                    AppError::parse_changed("页面内容超过允许大小").with_key("page_too_large")
-                );
+                return Err(AppError::parse_changed(
+                    "Page content exceeded the maximum allowed size",
+                )
+                .with_key("page_too_large"));
             }
 
             let final_url = response.url().clone();
             let bytes = response.bytes().await.map_err(|error| {
                 let detail = error.to_string();
-                AppError::network(format!("读取页面失败: {detail}"), true)
+                AppError::network(format!("Failed to read page: {detail}"), true)
                     .with_key("page_read_failed")
                     .with_param("detail", detail)
             })?;
             if bytes.len() as u64 > MAX_HTML_BYTES {
-                return Err(
-                    AppError::parse_changed("页面内容超过允许大小").with_key("page_too_large")
-                );
+                return Err(AppError::parse_changed(
+                    "Page content exceeded the maximum allowed size",
+                )
+                .with_key("page_too_large"));
             }
             return Ok((final_url, String::from_utf8_lossy(&bytes).into_owned()));
         }
 
         Err(last_error.unwrap_or_else(|| {
-            AppError::network("网络请求失败", true).with_key("network_request_failed")
+            AppError::network("Network request failed", true).with_key("network_request_failed")
         }))
     }
 }

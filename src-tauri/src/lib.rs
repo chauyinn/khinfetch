@@ -35,10 +35,11 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            let data_dir = app
-                .path()
-                .app_data_dir()
-                .map_err(|error| std::io::Error::other(format!("无法定位应用数据目录: {error}")))?;
+            let data_dir = app.path().app_data_dir().map_err(|error| {
+                std::io::Error::other(format!(
+                    "Failed to locate application data directory: {error}"
+                ))
+            })?;
             std::fs::create_dir_all(&data_dir)?;
             let database_path = data_dir.join("khinfetch.sqlite3");
             let mut state = tauri::async_runtime::block_on(AppState::new(database_path))

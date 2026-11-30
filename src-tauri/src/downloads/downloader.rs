@@ -50,8 +50,8 @@ impl DownloadKind {
 
     fn name(self) -> &'static str {
         match self {
-            Self::Media => "媒体",
-            Self::Artwork => "原图",
+            Self::Media => "Media",
+            Self::Artwork => "Artwork",
         }
     }
 }
@@ -199,8 +199,9 @@ impl DownloadClient {
                 Err(error) => return Err(error),
             }
         }
-        Err(last_error
-            .unwrap_or_else(|| AppError::network("下载失败", true).with_key("download_failed")))
+        Err(last_error.unwrap_or_else(|| {
+            AppError::network("Download failed", true).with_key("download_failed")
+        }))
     }
 
     pub async fn remote_size(&self, media_url: &Url) -> AppResult<Option<u64>> {
@@ -255,7 +256,7 @@ impl DownloadClient {
             _ = cancellation.cancelled() => return Err(canceled_error()),
             response = &mut response => response.map_err(|error| {
                 let detail = error.to_string();
-                AppError::network(format!("下载请求失败: {detail}"), true)
+                AppError::network(format!("Download request failed: {detail}"), true)
                     .with_key("download_request_failed")
                     .with_param("detail", detail)
             })?,
@@ -264,8 +265,11 @@ impl DownloadClient {
 
         if status == StatusCode::RANGE_NOT_SATISFIABLE && existing > 0 {
             reset_part(part_path).await?;
-            return Err(AppError::network("服务端拒绝续传，已重置临时文件", true)
-                .with_key("resume_rejected"));
+            return Err(AppError::network(
+                "Server rejected resume; temporary file was reset",
+                true,
+            )
+            .with_key("resume_rejected"));
         }
         if status == StatusCode::TOO_MANY_REQUESTS {
             let wait = retry_after_seconds(&response).unwrap_or(1).min(30);
@@ -273,15 +277,15 @@ impl DownloadClient {
                 _ = cancellation.cancelled() => return Err(canceled_error()),
                 _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
             }
-            return Err(
-                AppError::rate_limited(format!("站点限流，请在 {wait} 秒后重试"))
-                    .with_key("rate_limited_retry_after")
-                    .with_param("seconds", wait.to_string()),
-            );
+            return Err(AppError::rate_limited(format!(
+                "Rate limited by the site. Please retry in {wait}s"
+            ))
+            .with_key("rate_limited_retry_after")
+            .with_param("seconds", wait.to_string()));
         }
         if status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT {
             return Err(
-                AppError::network(format!("下载服务器返回 HTTP {status}"), true)
+                AppError::network(format!("Download server returned HTTP {status}"), true)
                     .with_key("download_http_status")
                     .with_param("status", status.to_string()),
             );
@@ -291,11 +295,12 @@ impl DownloadClient {
                 return Err(AppError::network(CLOUDFLARE_CHALLENGE_MESSAGE, false)
                     .with_key("cloudflare_challenge"));
             }
-            return Err(
-                AppError::network(format!("下载服务器返回 HTTP {status}"), false)
-                    .with_key("download_http_status")
-                    .with_param("status", status.to_string()),
-            );
+            return Err(AppError::network(
+                format!("Download server returned HTTP {status}"),
+                false,
+            )
+            .with_key("download_http_status")
+            .with_param("status", status.to_string()));
         }
         if kind == DownloadKind::Artwork
             && !response
@@ -304,9 +309,8 @@ impl DownloadClient {
                 .and_then(|value| value.to_str().ok())
                 .is_some_and(|value| value.to_ascii_lowercase().starts_with("image/"))
         {
-            return Err(
-                AppError::network("原图响应不是图片内容", false).with_key("artwork_not_image")
-            );
+            return Err(AppError::network("Artwork response is not an image", false)
+                .with_key("artwork_not_image"));
         }
 
         let resumed = status == StatusCode::PARTIAL_CONTENT && existing > 0;
@@ -317,15 +321,19 @@ impl DownloadClient {
                 .and_then(|value| value.to_str().ok())
                 .and_then(parse_content_range_start)
                 .ok_or_else(|| {
-                    AppError::network("续传响应缺少有效 Content-Range", true)
-                        .with_key("resume_missing_range")
+                    AppError::network(
+                        "Resume response is missing a valid Content-Range header",
+                        true,
+                    )
+                    .with_key("resume_missing_range")
                 })?;
             if range_start != existing {
                 reset_part(part_path).await?;
-                return Err(
-                    AppError::network("续传响应起点不匹配，已重置临时文件", true)
-                        .with_key("resume_offset_mismatch"),
-                );
+                return Err(AppError::network(
+                    "Resume offset mismatch; temporary file was reset",
+                    true,
+                )
+                .with_key("resume_offset_mismatch"));
             }
             existing
         } else {
@@ -359,14 +367,14 @@ impl DownloadClient {
             };
             let chunk = chunk.map_err(|error| {
                 let detail = error.to_string();
-                AppError::network(format!("下载数据中断: {detail}"), true)
+                AppError::network(format!("Download stream interrupted: {detail}"), true)
                     .with_key("download_stream_interrupted")
                     .with_param("detail", detail)
             })?;
             file.write_all(&chunk).await.map_err(file_error)?;
             bytes_received = bytes_received
                 .checked_add(chunk.len() as u64)
-                .ok_or_else(|| AppError::internal("下载字节计数溢出"))?;
+                .ok_or_else(|| AppError::internal("Download byte counter overflow"))?;
             (on_progress)(DownloadProgress {
                 bytes_received,
                 bytes_total,
@@ -377,8 +385,11 @@ impl DownloadClient {
         drop(file);
 
         if bytes_total.is_some_and(|total| total != bytes_received) {
-            return Err(AppError::network("下载数据长度与响应不一致", true)
-                .with_key("download_size_mismatch"));
+            return Err(AppError::network(
+                "Downloaded data length did not match the server response",
+                true,
+            )
+            .with_key("download_size_mismatch"));
         }
         Ok(DownloadOutcome {
             bytes_received,
@@ -391,7 +402,7 @@ impl DownloadClient {
             Ok(())
         } else {
             Err(AppError::invalid_url(format!(
-                "{}链接不在允许的域名范围内",
+                "{} URL is not within allowed domains",
                 kind.name()
             )))
         }
@@ -421,7 +432,9 @@ fn build_client(_version: &str, kind: DownloadKind) -> AppResult<Client> {
             }
         }))
         .build()
-        .map_err(|error| AppError::internal(format!("无法初始化下载客户端: {error}")))
+        .map_err(|error| {
+            AppError::internal(format!("Failed to initialize download client: {error}"))
+        })
 }
 
 fn response_total(response: &reqwest::Response, offset: u64) -> Option<u64> {
@@ -471,7 +484,9 @@ fn retry_after_seconds(response: &reqwest::Response) -> Option<u64> {
 
 fn ensure_same_parent(target_path: &Path, part_path: &Path) -> AppResult<()> {
     if target_path.parent() != part_path.parent() {
-        return Err(AppError::internal("最终文件和 .part 文件必须位于同一目录"));
+        return Err(AppError::internal(
+            "Target file and .part file must be in the same directory",
+        ));
     }
     Ok(())
 }
@@ -488,7 +503,7 @@ async fn reset_part(path: &Path) -> AppResult<()> {
 }
 
 fn canceled_error() -> AppError {
-    AppError::new(ErrorCode::Canceled, "下载已取消", false).with_key("download_canceled")
+    AppError::new(ErrorCode::Canceled, "Download canceled", false).with_key("download_canceled")
 }
 
 fn file_error(error: std::io::Error) -> AppError {
@@ -498,7 +513,7 @@ fn file_error(error: std::io::Error) -> AppError {
         _ => ErrorCode::Internal,
     };
     let detail = error.to_string();
-    AppError::new(code, format!("文件操作失败: {detail}"), false)
+    AppError::new(code, format!("File operation failed: {detail}"), false)
         .with_key("file_operation_failed")
         .with_param("detail", detail)
 }

@@ -19,13 +19,13 @@ pub(crate) fn select_variant(
     selected.cloned().ok_or_else(|| match quality {
         QualityPreference::Mp3 => AppError::new(
             ErrorCode::UnsupportedFormat,
-            "该曲目没有可用的 MP3 文件",
+            "No MP3 file is available for this track",
             false,
         )
         .with_key("track_no_mp3"),
         QualityPreference::BestAvailable => AppError::new(
             ErrorCode::UnsupportedFormat,
-            "该曲目没有受支持的音频格式",
+            "No supported audio format is available for this track",
             false,
         )
         .with_key("track_no_supported_format"),
